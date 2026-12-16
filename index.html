@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shopper Spectrum</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#182c40;font:16px/1.5 system-ui,sans-serif}
+main{max-width:980px;margin:auto;padding:28px 18px 48px}header{margin-bottom:22px}
+h1{font-size:clamp(28px,5vw,42px);line-height:1.15;margin:6px 0 8px}h2{font-size:21px;margin:0 0 12px}p{margin:0 0 12px}
+.tag{font-size:12px;font-weight:750;letter-spacing:.12em;color:#28658b;text-transform:uppercase}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:16px}
+.card{background:white;border:1px solid #d7e1eb;border-radius:16px;padding:18px;box-shadow:0 4px 16px #19354d0a}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.spread{justify-content:space-between}
+input,select,button{font:inherit}input[type=text],input[type=number],select{border:1px solid #b9c9d8;border-radius:8px;padding:8px;background:white;color:inherit}
+input[type=range]{width:100%;accent-color:#17638c}button{border:0;border-radius:9px;padding:9px 13px;background:#17638c;color:white;font-weight:650;cursor:pointer}
+button.secondary{background:#e5edf4;color:#234259}button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible{outline:3px solid #ef9c37;outline-offset:2px}
+ul{padding-left:20px}li{margin:5px 0}.muted{color:#526b80;font-size:14px}.metric{font-size:34px;font-weight:750;letter-spacing:-.04em}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px;border-bottom:1px solid #e0e7ee}
+.pill{background:#e4eff6;border-radius:20px;padding:3px 9px;font-size:13px}.bar{height:10px;background:#e1e9f0;border-radius:6px;overflow:hidden}.bar i{display:block;height:100%;background:#267aa4}
+svg{width:100%;height:auto;display:block}label{font-weight:600}footer{margin-top:20px;color:#526b80;font-size:13px}
+</style></head><body><main><header><div class="tag">Portfolio demo</div><h1>Shopper Spectrum</h1><p class="muted">Interactive K-means customer segmentation with synthetic data.</p></header>
+<div class="grid"><section class="card"><h2>Cluster settings</h2>
+<label for="k">Number of clusters · <span id="kval">3</span></label><input id="k" type="range" min="2" max="5" value="3">
+<p class="muted">36 synthetic customers. K-means groups normalized income and spending scores.</p>
+<div class="metric" id="metric"></div><p class="muted">Within-cluster squared distance, normalized</p></section>
+<section class="card"><h2>Customer segments</h2><svg id="plot" viewBox="0 0 500 290" role="img" aria-label="Scatter plot of customer clusters"></svg></section></div>
+<section class="card" style="margin-top:16px"><h2>Cluster summary</h2><table><thead><tr><th>Group</th><th>Customers</th><th>Mean income</th><th>Mean score</th></tr></thead><tbody id="groups"></tbody></table></section><footer>Runs locally in your browser. No data is sent to a server.</footer></main><script>
+function sampleCustomers() {
+  let seed=17;const rand=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
+  const centers=[[30,25],[58,72],[88,42]];
+  return Array.from({length:36},(_,i)=>{
+    const c=centers[i%3];return {id:i+1,income:Math.round(c[0]+(rand()-.5)*18),score:Math.max(0,Math.min(100,Math.round(c[1]+(rand()-.5)*24)))};
+  });
+}
+function clusterCustomers(rows,k) {
+  if(!rows.length||!Number.isInteger(k)||k<1||k>rows.length)throw Error("Invalid cluster count");
+  const mins=[Math.min(...rows.map(r=>r.income)),Math.min(...rows.map(r=>r.score))];
+  const maxs=[Math.max(...rows.map(r=>r.income)),Math.max(...rows.map(r=>r.score))];
+  const scales=maxs.map((v,i)=>v-mins[i]||1);
+  const points=rows.map(r=>[(r.income-mins[0])/scales[0],(r.score-mins[1])/scales[1]]);
+  const dist=(a,b)=>(a[0]-b[0])**2+(a[1]-b[1])**2;
+  let centers=[points[0].slice()];
+  while(centers.length<k){
+    let best=0,max=-1;
+    points.forEach((p,i)=>{const d=Math.min(...centers.map(c=>dist(p,c)));if(d>max){max=d;best=i;}});
+    centers.push(points[best].slice());
+  }
+  let labels=[];
+  for(let iter=0;iter<100;iter++){
+    const next=points.map(p=>{let best=0;for(let j=1;j<k;j++)if(dist(p,centers[j])<dist(p,centers[best]))best=j;return best;});
+    if(next.every((v,i)=>v===labels[i]))break;
+    labels=next;
+    centers=centers.map((c,j)=>{
+      const members=points.filter((p,i)=>labels[i]===j);
+      return members.length?[0,1].map(d=>members.reduce((s,p)=>s+p[d],0)/members.length):c;
+    });
+  }
+  const groups=centers.map((c,j)=>({income:c[0]*scales[0]+mins[0],score:c[1]*scales[1]+mins[1],count:labels.filter(v=>v===j).length}));
+  return {labels,groups,inertia:points.reduce((s,p,i)=>s+dist(p,centers[labels[i]]),0)};
+}
+(function shopperBoot(){
+  const data=sampleCustomers(),el=id=>document.getElementById(id);
+  const colors=["#17638c","#b75a2a","#29805d","#794ca6","#a23863"];
+  function draw(){
+    const k=Number(el("k").value),result=clusterCustomers(data,k);el("kval").textContent=k;
+    el("metric").textContent=result.inertia.toFixed(2);
+    const svg=el("plot");svg.replaceChildren();
+    function shape(tag,attrs,text){const n=document.createElementNS("http://www.w3.org/2000/svg",tag);Object.entries(attrs).forEach(([a,v])=>n.setAttribute(a,String(v)));if(text!==undefined)n.textContent=text;svg.append(n);}
+    for(let i=0;i<=5;i++){let x=55+i*85,y=240-i*42;shape("line",{x1:x,y1:30,x2:x,y2:240,stroke:"#e0e7ee"});shape("line",{x1:55,y1:y,x2:480,y2:y,stroke:"#e0e7ee"});}
+    shape("path",{d:"M55 30 V240 H480",fill:"none",stroke:"#526b80","stroke-width":2});
+    shape("text",{x:255,y:278,"text-anchor":"middle",fill:"#526b80","font-size":13},"Income (thousands)");
+    shape("text",{x:12,y:135,transform:"rotate(-90 12 135)","text-anchor":"middle",fill:"#526b80","font-size":13},"Spending score");
+    const px=v=>55+(v-10)/95*425,py=v=>240-v/100*210;
+    [20,40,60,80,100].forEach(v=>shape("text",{x:px(v),y:256,"text-anchor":"middle",fill:"#526b80","font-size":11},v));
+    [0,20,40,60,80,100].forEach(v=>shape("text",{x:48,y:py(v)+4,"text-anchor":"end",fill:"#526b80","font-size":11},v));
+    data.forEach((r,i)=>shape("circle",{cx:px(r.income),cy:py(r.score),r:5.5,fill:colors[result.labels[i]],opacity:.8}));
+    const body=el("groups");body.replaceChildren();
+    result.groups.forEach((g,i)=>{const tr=document.createElement("tr");[String(i+1),g.count,g.income.toFixed(1),g.score.toFixed(1)].forEach(v=>{const td=document.createElement("td");td.textContent=v;tr.append(td);});tr.firstChild.style.color=colors[i];body.append(tr);});
+  }
+  el("k").oninput=draw;draw();
+})();
+</script></body></html>
